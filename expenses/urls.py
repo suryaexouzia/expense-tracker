@@ -1,18 +1,85 @@
-from django.urls import path
+from django.urls import path, include
+from rest_framework.routers import DefaultRouter
+
 from . import views
+
+
+router = DefaultRouter()
+
+router.register(
+    r"categories",
+    views.CategoryViewSet,
+    basename="category"
+)
+
+router.register(
+    r"expenses",
+    views.ExpenseViewSet,
+    basename="expense"
+)
+
+router.register(
+    r"income",
+    views.IncomeViewSet,
+    basename="income"
+)
+
 
 urlpatterns = [
 
-    path("", views.dashboard, name="dashboard"),
+    # API
+    path(
+        "api/",
+        include(router.urls)
+    ),
 
-    # Login / Logout
-    path("login/", views.login_view, name="login"),
-    path("logout/", views.logout_view, name="logout"),
+    # JWT LOGIN
+    path(
+        "api/login/",
+        views.api_login,
+        name="api_login"
+    ),
+
+    # Dashboard
+    path(
+        "",
+        views.dashboard,
+        name="dashboard"
+    ),
+
+    # Website Login
+    path(
+        "login/",
+        views.login_view,
+        name="login"
+    ),
+
+    # Logout
+    path(
+        "logout/",
+        views.logout_view,
+        name="logout"
+    ),
 
     # Expenses
-    path("expenses/", views.expenses, name="expenses"),
-    path("expenses/add/", views.add_expense, name="add_expense"),
-    path("category/add/", views.add_category, name="add_category"),
+    path(
+        "expenses/",
+        views.expenses,
+        name="expenses"
+    ),
+
+    path(
+        "expenses/add/",
+        views.add_expense,
+        name="add_expense"
+    ),
+
+    path(
+        "category/add/",
+        views.add_category,
+        name="add_category"
+    ),
+
     path(
         "expenses/delete/<int:expense_id>/",
         views.delete_expense,
@@ -20,22 +87,31 @@ urlpatterns = [
     ),
 
     # Income
-    path("income/", views.income, name="income"),
-    path("income/add/", views.add_income, name="add_income"),
+    path(
+        "income/",
+        views.income,
+        name="income"
+    ),
+
+    path(
+        "income/add/",
+        views.add_income,
+        name="add_income"
+    ),
+
     path(
         "income/delete/<int:income_id>/",
         views.delete_income,
         name="delete_income"
     ),
 
-    # Monthly Progress
+    # Reports
     path(
         "monthly-progress/",
         views.monthly_progress,
         name="monthly_progress"
     ),
 
-    # Charts
     path(
         "charts/",
         views.charts,

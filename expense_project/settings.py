@@ -1,4 +1,3 @@
-
 """
 Django settings for expense_project project.
 """
@@ -19,18 +18,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 SECRET_KEY = "django-insecure-change-this-local-key"
 
-
-# ============================================================
-# DEBUG
-# ============================================================
-
-# Use False on PythonAnywhere/production
-DEBUG = False
-
-
-# ============================================================
-# ALLOWED HOSTS
-# ============================================================
+DEBUG = True
 
 ALLOWED_HOSTS = [
     "localhost",
@@ -61,6 +49,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
 
     "expenses",
+    "rest_framework",
 ]
 
 
@@ -122,18 +111,26 @@ TEMPLATES = [
 # ============================================================
 # WSGI
 # ============================================================
+
 WSGI_APPLICATION = "expense_project.wsgi.application"
+
 
 # ============================================================
 # DATABASE
 # ============================================================
+
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.postgresql",
+
         "NAME": "expense_tracker",
+
         "USER": "surya",
+
         "PASSWORD": "surya8075",
+
         "HOST": "localhost",
+
         "PORT": "5432",
     }
 }
@@ -225,8 +222,24 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # LOGIN / LOGOUT
 # ============================================================
 
-
+LOGIN_URL = "login"
 
 LOGIN_REDIRECT_URL = "dashboard"
 
 LOGOUT_REDIRECT_URL = "login"
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": (
+        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "rest_framework.authentication.SessionAuthentication",
+    ),
+
+    "DEFAULT_PERMISSION_CLASSES": (
+        "rest_framework.permissions.IsAuthenticated",
+    ),
+}
+from datetime import timedelta
+
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(days=30),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=30),
+}

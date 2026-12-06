@@ -7,21 +7,155 @@ from django.db.models import Sum
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
-from .models import Expense, Category, Income
+from rest_framework import viewsets
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated, AllowAny
+from rest_framework.response import Response
+from rest_framework_simplejwt.tokens import RefreshToken
+
+from .models import Category, Expense, Income
+from .serializers import (
+    CategorySerializer,
+    ExpenseSerializer,
+    IncomeSerializer,
+)
 
 
-from django.contrib.auth import authenticate, login, logout
-from django.contrib.auth.decorators import login_required
+# ============================================================
+# JWT API LOGIN
+# ============================================================
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def api_login(request):
+
+    username = request.data.get("username")
+    password = request.data.get("password")
+
+    if not username or not password:
+        return Response(
+            {
+                "detail": "Username and password are required."
+            },
+            status=400
+        )
+
+    user = authenticate(
+        request,
+        username=username,
+        password=password
+    )
+
+    if user is None:
+        return Response(
+            {
+                "detail": "Invalid username or password."
+            },
+            status=401
+        )
+
+    refresh = RefreshToken.for_user(user)
+
+    return Response(
+        {
+            "refresh": str(refresh),
+            "access": str(refresh.access_token),
+        }
+    )
 
 
+# ============================================================
+# CATEGORY API
+# ========# CATEGORY API
+class CategoryViewSet(viewsets.ModelViewSet):
 
-# =====================================================
-# LOGIN
-# =====================================================
-from django.contrib import messages
-from django.contrib.auth import authenticate, login, logout
-from django.contrib.auth.decorators import login_required
-from django.shortcuts import get_object_or_404, redirect, render
+    serializer_class = CategorySerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return Category.objects.filter(
+            user=self.request.user
+        ).order_by("name")
+
+    def perform_create(self, serializer):
+        serializer.save(
+            user=self.request.user
+        )
+
+
+# EXPENSE API
+class ExpenseViewSet(viewsets.ModelViewSet):
+
+    serializer_class = ExpenseSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+
+        queryset = Expense.objects.filter(
+            paid_by=self.request.user
+        )
+
+        date = self.request.query_params.get("date")
+        amount = self.request.query_params.get("amount")
+        category_id = self.request.query_params.get("category_id")
+
+        if date:
+            queryset = queryset.filter(date=date)
+
+        if amount:
+            queryset = queryset.filter(amount=amount)
+
+        if category_id:
+            queryset = queryset.filter(
+                category_id=category_id
+            )
+
+        return queryset.order_by(
+            "-date",
+            "-created_at"
+        )
+
+    def perform_create(self, serializer):
+        serializer.save(
+            paid_by=self.request.user
+        )
+
+
+# INCOME API
+class IncomeViewSet(viewsets.ModelViewSet):
+
+    serializer_class = IncomeSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+
+        queryset = Income.objects.filter(
+            user=self.request.user
+        )
+
+        date = self.request.query_params.get("date")
+        amount = self.request.query_params.get("amount")
+
+        if date:
+            queryset = queryset.filter(date=date)
+
+        if amount:
+            queryset = queryset.filter(amount=amount)
+
+        return queryset.order_by(
+            "-date",
+            "-created_at"
+        )
+
+    def perform_create(self, serializer):
+        serializer.save(
+            user=self.request.user
+        
+        )
+# ============================================================
+# NORMAL WEBSITE LOGIN
+# ============================================================
+
 def login_view(request):
 
     if request.user.is_authenticated:
@@ -39,7 +173,9 @@ def login_view(request):
         )
 
         if user is not None:
+
             login(request, user)
+
             return redirect("dashboard")
 
         return render(
@@ -56,38 +192,138 @@ def login_view(request):
     )
 
 
+# ============================================================
+# LOGOUT
+# ============================================================
+
 def logout_view(request):
 
     logout(request)
 
     return redirect("login")
+
+
+# ============================================================
+# DASHBOARD
+# ============================================================
+
+@login_required
+def dashboard(request):
+
+    expense_list = Expense.objects.filter(
+        paid_by=request.user
+    ).select_related(
+        "category"
+    ).order_by(
+        "-date",
+        "-created_at"
+    )
+
+    income_list = Income.objects.filter(
+        user=request.user
+    ).order_by(
+        "-date",
+        "-created_at"
+    )
+
+    total_expenses = sum(
+        expense.amount
+        for expense in expense_list
+    )
+
+    total_income = sum(
+        income.amount
+        for income in income_list
+    )
+
+    total_balance = total_income - total_expenses
+
+    today = timezone.localdate()
+
+    monthly_data = []
+
+    for i in range(6):
+
+        month = today.month - i
+        year = today.year
+
+        while month <= 0:
+            month += 12
+            year -= 1
+
+        monthly_expense = Expense.objects.filter(
+            paid_by=request.user,
+            date__year=year,
+            date__month=month
+        ).aggregate(
+            total=Sum("amount")
+        )["total"] or 0
+
+        monthly_income = Income.objects.filter(
+            user=request.user,
+            date__year=year,
+            date__month=month
+        ).aggregate(
+            total=Sum("amount")
+        )["total"] or 0
+
+        monthly_data.append(
+            {
+                "month": date(
+                    year,
+                    month,
+                    1
+                ).strftime("%b"),
+
+                "income": monthly_income,
+
+                "expense": monthly_expense,
+            }
+        )
+
+    monthly_data.reverse()
+
+    return render(
+        request,
+        "dashboard.html",
+        {
+            "expense_list": expense_list,
+            "income_list": income_list,
+            "total_expenses": total_expenses,
+            "total_income": total_income,
+            "total_balance": total_balance,
+            "monthly_data": monthly_data,
+        }
+    )
+
+
+# ============================================================
+# MONTHLY PROGRESS
+# ============================================================
+
 @login_required
 def monthly_progress(request):
 
-    # All income
     income_list = Income.objects.filter(
         user=request.user
     )
 
-    # All expenses
     expense_list = Expense.objects.filter(
         paid_by=request.user
     )
 
-    # Total values
     total_income = sum(
-        item.amount for item in income_list
+        item.amount
+        for item in income_list
     )
 
     total_expenses = sum(
-        item.amount for item in expense_list
+        item.amount
+        for item in expense_list
     )
 
-    total_balance = (
-        total_income - total_expenses
-    )
+    total_balance = total_income - total_expenses
 
-    # Last 6 months
     today = timezone.localdate()
 
     monthly_data = []
@@ -117,19 +353,20 @@ def monthly_progress(request):
             total=Sum("amount")
         )["total"] or 0
 
-        monthly_data.append({
-            "month": date(
-                year,
-                month,
-                1
-            ).strftime("%b %Y"),
+        monthly_data.append(
+            {
+                "month": date(
+                    year,
+                    month,
+                    1
+                ).strftime("%b %Y"),
 
-            "income": monthly_income,
+                "income": monthly_income,
 
-            "expense": monthly_expense,
-        })
+                "expense": monthly_expense,
+            }
+        )
 
-    # Oldest → newest
     monthly_data.reverse()
 
     return render(
@@ -137,14 +374,17 @@ def monthly_progress(request):
         "monthly_progress.html",
         {
             "monthly_data": monthly_data,
-
             "total_income": total_income,
-
             "total_expenses": total_expenses,
-
             "total_balance": total_balance,
         }
     )
+
+
+# ============================================================
+# CHARTS
+# ============================================================
+
 @login_required
 def charts(request):
 
@@ -197,17 +437,19 @@ def charts(request):
             total=Sum("amount")
         )["total"] or 0
 
-        monthly_data.append({
-            "month": date(
-                year,
-                month,
-                1
-            ).strftime("%b"),
+        monthly_data.append(
+            {
+                "month": date(
+                    year,
+                    month,
+                    1
+                ).strftime("%b"),
 
-            "income": monthly_income,
+                "income": monthly_income,
 
-            "expense": monthly_expense,
-        })
+                "expense": monthly_expense,
+            }
+        )
 
     monthly_data.reverse()
 
@@ -235,105 +477,11 @@ def charts(request):
             "max_value": max_value,
         }
     )
-# =====================================================
-# DASHBOARD
-# =====================================================
-
-@login_required
-def dashboard(request):
-
-    expense_list = Expense.objects.filter(
-        paid_by=request.user
-    ).select_related(
-        "category"
-    ).order_by(
-        "-date",
-        "-created_at"
-    )
-
-    income_list = Income.objects.filter(
-        user=request.user
-    ).order_by(
-        "-date",
-        "-created_at"
-    )
-
-    total_expenses = sum(
-        expense.amount
-        for expense in expense_list
-    )
-
-    total_income = sum(
-        income.amount
-        for income in income_list
-    )
-
-    total_balance = total_income - total_expenses
-
-    # =================================================
-    # MONTHLY DATA - LAST 6 MONTHS
-    # =================================================
-
-    today = timezone.localdate()
-
-    monthly_data = []
-
-    for i in range(6):
-
-        month = today.month - i
-        year = today.year
-
-        while month <= 0:
-            month += 12
-            year -= 1
-
-        monthly_expense = Expense.objects.filter(
-            paid_by=request.user,
-            date__year=year,
-            date__month=month
-        ).aggregate(
-            total=Sum("amount")
-        )["total"] or 0
-
-        monthly_income = Income.objects.filter(
-            user=request.user,
-            date__year=year,
-            date__month=month
-        ).aggregate(
-            total=Sum("amount")
-        )["total"] or 0
-
-        monthly_data.append({
-            "month": date(
-                year,
-                month,
-                1
-            ).strftime("%b"),
-
-            "income": monthly_income,
-
-            "expense": monthly_expense,
-        })
-
-    monthly_data.reverse()
-
-    return render(
-        request,
-        "dashboard.html",
-        {
-            "expense_list": expense_list,
-            "income_list": income_list,
-            "total_expenses": total_expenses,
-            "total_income": total_income,
-            "total_balance": total_balance,
-            "monthly_data": monthly_data,
-        }
-    )
 
 
-# =====================================================
+# ============================================================
 # EXPENSES PAGE
-# =====================================================
+# ============================================================
 
 @login_required
 def expenses(request):
@@ -361,9 +509,9 @@ def expenses(request):
     )
 
 
-# =====================================================
+# ============================================================
 # ADD CATEGORY
-# =====================================================
+# ============================================================
 
 @login_required
 def add_category(request):
@@ -382,9 +530,7 @@ def add_category(request):
                 "Please enter a category name."
             )
 
-            return redirect(
-                "add_category"
-            )
+            return redirect("add_category")
 
         if Category.objects.filter(
             user=request.user,
@@ -396,9 +542,7 @@ def add_category(request):
                 "This category already exists."
             )
 
-            return redirect(
-                "expenses"
-            )
+            return redirect("expenses")
 
         Category.objects.create(
             user=request.user,
@@ -407,12 +551,10 @@ def add_category(request):
 
         messages.success(
             request,
-            "Category added successfully! ✅"
+            "Category added successfully!"
         )
 
-        return redirect(
-            "expenses"
-        )
+        return redirect("expenses")
 
     return render(
         request,
@@ -420,9 +562,9 @@ def add_category(request):
     )
 
 
-# =====================================================
+# ============================================================
 # ADD EXPENSE
-# =====================================================
+# ============================================================
 
 @login_required
 def add_expense(request):
@@ -433,22 +575,13 @@ def add_expense(request):
 
     if request.method == "POST":
 
-        category_id = request.POST.get(
-            "category"
-        )
-
-        amount = request.POST.get(
-            "amount"
-        )
-
+        category_id = request.POST.get("category")
+        amount = request.POST.get("amount")
         description = request.POST.get(
             "description",
             ""
         ).strip()
-
-        expense_date = request.POST.get(
-            "date"
-        )
+        expense_date = request.POST.get("date")
 
         if not category_id:
 
@@ -457,9 +590,7 @@ def add_expense(request):
                 "Please select a category."
             )
 
-            return redirect(
-                "add_expense"
-            )
+            return redirect("add_expense")
 
         if not amount:
 
@@ -468,9 +599,7 @@ def add_expense(request):
                 "Please enter an amount."
             )
 
-            return redirect(
-                "add_expense"
-            )
+            return redirect("add_expense")
 
         if not expense_date:
 
@@ -479,9 +608,7 @@ def add_expense(request):
                 "Please select a date."
             )
 
-            return redirect(
-                "add_expense"
-            )
+            return redirect("add_expense")
 
         category = get_object_or_404(
             Category,
@@ -499,12 +626,10 @@ def add_expense(request):
 
         messages.success(
             request,
-            "Expense added successfully! 💸"
+            "Expense added successfully!"
         )
 
-        return redirect(
-            "expenses"
-        )
+        return redirect("expenses")
 
     return render(
         request,
@@ -515,9 +640,9 @@ def add_expense(request):
     )
 
 
-# =====================================================
+# ============================================================
 # INCOME PAGE
-# =====================================================
+# ============================================================
 
 @login_required
 def income(request):
@@ -544,27 +669,23 @@ def income(request):
     )
 
 
-# =====================================================
+# ============================================================
 # ADD INCOME
-# =====================================================
+# ============================================================
 
 @login_required
 def add_income(request):
 
     if request.method == "POST":
 
-        amount = request.POST.get(
-            "amount"
-        )
+        amount = request.POST.get("amount")
 
         description = request.POST.get(
             "description",
             ""
         ).strip()
 
-        income_date = request.POST.get(
-            "date"
-        )
+        income_date = request.POST.get("date")
 
         if not amount:
 
@@ -573,9 +694,7 @@ def add_income(request):
                 "Please enter an amount."
             )
 
-            return redirect(
-                "add_income"
-            )
+            return redirect("add_income")
 
         if not income_date:
 
@@ -584,9 +703,7 @@ def add_income(request):
                 "Please select a date."
             )
 
-            return redirect(
-                "add_income"
-            )
+            return redirect("add_income")
 
         Income.objects.create(
             user=request.user,
@@ -597,12 +714,10 @@ def add_income(request):
 
         messages.success(
             request,
-            "Income added successfully! 💰"
+            "Income added successfully!"
         )
 
-        return redirect(
-            "income"
-        )
+        return redirect("income")
 
     return render(
         request,
@@ -610,9 +725,9 @@ def add_income(request):
     )
 
 
-# =====================================================
+# ============================================================
 # DELETE INCOME
-# =====================================================
+# ============================================================
 
 @login_required
 def delete_income(request, income_id):
@@ -630,14 +745,12 @@ def delete_income(request, income_id):
         "Income deleted successfully."
     )
 
-    return redirect(
-        "income"
-    )
+    return redirect("income")
 
 
-# =====================================================
+# ============================================================
 # DELETE EXPENSE
-# =====================================================
+# ============================================================
 
 @login_required
 def delete_expense(request, expense_id):
@@ -655,19 +768,4 @@ def delete_expense(request, expense_id):
         "Expense deleted successfully."
     )
 
-    return redirect(
-        "expenses"
-    )
-
-
-# =====================================================
-# LOGOUT
-# =====================================================
-
-def logout_view(request):
-
-    logout(request)
-
-    return redirect(
-        "login"
-    )
+    return redirect("expenses")
